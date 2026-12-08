@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SLA-Deckungsabgleich</title>
-<meta name="claude:search" content="Werkzeug zum Abgleich vertraglicher Haftungsanforderungen aus Kundenverträgen und SLAs mit bestehenden Versicherungen (IT-Haftpflicht, Cyber, Vertrauensschaden). Man erfasst Verträge und Policen, sieht eine farbige Deckungsmatrix mit Lücken, Kumul- und Serienschadenbetrachtung und erzeugt einen kopierbaren Prüfbericht. Ähnlich einem Deckungsspiegel oder einer Gap-Analyse für Versicherungsmakler.">
+<meta name="claude:search" content="Lokal nutzbares Werkzeug zum Abgleich vertraglicher Haftungsanforderungen aus Kundenverträgen und SLAs mit bestehenden Versicherungen (IT-Haftpflicht, Cyber, Vertrauensschaden). Man erfasst Verträge und Policen, speichert jeden Mandanten als eigene Datei, sieht eine farbige Deckungsmatrix mit Lücken, Kumul- und Serienschadenbetrachtung und erzeugt einen kopierbaren Prüfbericht. Ähnlich einem Deckungsspiegel oder einer Gap-Analyse für Versicherungsmakler.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -90,6 +90,13 @@ button.b.p{background:#00463c;color:#fff;border-color:#00463c}
 button.b.warn{border-color:var(--luecke);color:light-dark(#b3321f,#ff9c8c)}
 button.b:hover{filter:brightness(1.05)}
 .rep{font:11pt/1.5 "Times New Roman",Times,serif;background:#fff;color:#111;border:1px solid var(--line);border-radius:6px;padding:clamp(18px,4vw,48px);max-width:860px;white-space:pre-wrap;overflow-wrap:anywhere}
+.fbar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-top:18px;padding-top:16px;border-top:1px solid rgba(255,255,255,.25)}
+.fbar .fn{font-weight:600;margin-right:6px;overflow-wrap:anywhere}
+.fbar .dirty{font-size:13px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--teil);color:#0b1a17;white-space:nowrap}
+.fbar .clean{font-size:13px;color:var(--lime);white-space:nowrap}
+.fbar button{font:600 15px Inter,sans-serif;padding:9px 14px;min-height:44px;border-radius:10px;border:1px solid rgba(255,255,255,.4);background:transparent;color:#fff;cursor:pointer}
+.fbar button.p{background:var(--lime);color:#00463c;border-color:var(--lime)}
+.drop{outline:4px dashed var(--lime);outline-offset:-12px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;display:none;gap:12px;align-items:center;z-index:5;max-width:calc(100% - 32px)}
 .toast.on{display:flex}
 .toast button{all:unset;cursor:pointer;font-weight:700;text-decoration:underline}
@@ -113,7 +120,12 @@ textarea{min-height:280px;font:13px/1.45 ui-monospace,Menlo,monospace}
     <nav id="nav">
       <a href="#uebersicht">Übersicht</a><a href="#vertraege">Verträge</a><a href="#versicherungen">Versicherungen</a><a href="#bericht">Prüfbericht</a><a href="#daten">Daten</a>
     </nav>
-    <p class="sample" id="sampleNote">Beispieldaten eines fiktiven Mandanten. Unter „Daten“ leeren oder eigene Daten übernehmen.</p>
+    <div class="fbar" aria-label="Mandantendatei">
+      <span class="fn" id="fname">Keine Datei geöffnet</span><span id="fstate"></span>
+      <button type="button" id="fNew">Neuer Mandant</button><button type="button" id="fOpen">Mandant öffnen</button><button type="button" class="p" id="fSave">Speichern</button><button type="button" id="fSaveAs">Speichern unter</button>
+      <input type="file" id="fInput" accept=".json,.sla.json,application/json" hidden>
+    </div>
+    <p class="sample" id="sampleNote">Beispieldaten eines fiktiven Mandanten. Mit „Neuer Mandant“ beginnen Sie leer, mit „Mandant öffnen“ laden Sie eine gespeicherte Datei.</p>
   </div>
 </header>
 
@@ -206,10 +218,12 @@ const SAMPLE=()=>({mandant:'Beispiel IT-Services GmbH',sample:true,
   Object.assign(blankV(),{id:4,kunde:'Handelsgruppe Sommer KG',art:'Betrieb Kassensysteme',ende:'2027-09-30',unb:true,pen:250000,verz:true,cyber:true,pci:true,vsv:true,dsgvo:true,nwS:'vsv',nwB:1e6})]});
 const emptyData=()=>{const d=SAMPLE();d.mandant='';d.sample=false;d.vt=[];for(const k in d.pol){for(const f of POLF[k].f){const t=f[1];if(f[0]==='#')continue;d.pol[k][f[0]]=t==='b'?false:t==='e'||t==='n'?0:t==='s'?f[3][0][0]:''}d.pol[k].max=1}return d};
 
-let D,sel=0,lastDel=null;
+let D,sel=0,lastDel=null,fh=null,fname='',dirty=false;
 try{D=JSON.parse(localStorage.getItem(KEY))}catch(e){D=null}
 if(!D||!D.pol||!Array.isArray(D.vt))D=SAMPLE();
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){}};
+const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(D));localStorage.setItem(KEY+'.file',JSON.stringify({fname,dirty}))}catch(e){}};
+const save=()=>{dirty=true;persist();fbar()};
+try{const f=JSON.parse(localStorage.getItem(KEY+'.file'));if(f){fname=f.fname||'';dirty=!!f.dirty}}catch(e){}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=(n,d)=>Number(n).toLocaleString('de-DE',{maximumFractionDigits:d});
@@ -336,7 +350,7 @@ function report(){
 }
 function renderRep(){$('rep').textContent=report()}
 function renderJSON(){$('json').value=JSON.stringify(D,null,1)}
-function renderAll(){renderHead();renderMatrix();renderVList();renderVForm();renderPols();renderRep();renderJSON()}
+function renderAll(){if(typeof fbar==="function")fbar();renderHead();renderMatrix();renderVList();renderVForm();renderPols();renderRep();renderJSON()}
 
 const VIEWS=['uebersicht','vertraege','versicherungen','bericht','daten'];
 function route(){const h=location.hash.slice(1),v=VIEWS.includes(h)?h:'uebersicht';VIEWS.forEach(x=>$('v-'+x).classList.toggle('on',x===v));document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.getAttribute('href')==='#'+v));
@@ -360,10 +374,38 @@ async function copy(txt,msg){try{await navigator.clipboard.writeText(txt);toast(
 $('copyRep').onclick=()=>copy(report(),'Prüfbericht in die Zwischenablage kopiert.');
 $('copyJ').onclick=()=>copy($('json').value,'Daten kopiert.');
 $('impJ').onclick=()=>{try{const d=JSON.parse($('json').value);if(!d||!d.pol||!Array.isArray(d.vt))throw 0;for(const k in POLF)if(!d.pol[k])throw 0;d.vt=d.vt.map(v=>Object.assign(blankV(),v));D=d;sel=0;save();renderAll();$('jmsg').textContent='Daten übernommen.'}catch(e){$('jmsg').textContent='Der Text ist kein gültiger Datensatz dieser App. Es wurde nichts geändert.'}};
-$('sample').onclick=()=>{D=SAMPLE();sel=0;save();renderAll();$('jmsg').textContent='Beispieldaten geladen.'};
+$('sample').onclick=()=>{D=SAMPLE();sel=0;fh=null;fname='';save();renderAll();$('jmsg').textContent='Beispieldaten geladen.'};
 let armed=false;$('clear').onclick=e=>{if(!armed){armed=true;e.target.textContent='Wirklich alles leeren?';setTimeout(()=>{armed=false;e.target.textContent='Alle Daten leeren'},4000);return}armed=false;e.target.textContent='Alle Daten leeren';D=emptyData();sel=0;save();renderAll();$('jmsg').textContent='Alle Daten geleert.'};
 
-renderAll();route();
+function fbar(){$('fname').textContent=fname?fname:(D.mandant?D.mandant+' (noch nicht als Datei gespeichert)':'Keine Datei geöffnet');
+ $('fstate').innerHTML=dirty?'<span class="dirty">ungespeicherte Änderungen</span>':fname?'<span class="clean">gespeichert</span>':''}
+const safeName=()=>((D.mandant||'Mandant').replace(/[\\/:*?"<>|]+/g,'').trim()||'Mandant')+'.sla.json';
+const payload=()=>JSON.stringify({app:'SLA-Deckungsabgleich',format:1,gespeichert:new Date().toLocaleString('de-DE'),daten:D},null,1);
+const inFrame=(()=>{try{return window.self!==window.top}catch(e){return true}})();
+function loadData(d,name,handle){if(d&&d.daten)d=d.daten;if(!d||!d.pol||!Array.isArray(d.vt))throw new Error('format');for(const k in POLF){if(!d.pol[k])throw new Error('format')}
+ d.vt=d.vt.map(v=>Object.assign(blankV(),v));D=d;sel=0;fh=handle||null;fname=name||'';dirty=false;persist();renderAll();route()}
+async function writeHandle(h){const w=await h.createWritable();await w.write(payload());await w.close();fh=h;fname=h.name;dirty=false;persist();fbar();toast('Gespeichert: '+h.name)}
+async function saveAs(){
+ if(window.showSaveFilePicker&&!inFrame){try{const h=await showSaveFilePicker({suggestedName:safeName(),types:[{description:'Mandantendatei SLA-Deckungsabgleich',accept:{'application/json':['.json']}}]});await writeHandle(h)}catch(e){if(e.name!=='AbortError')toast('Speichern fehlgeschlagen: '+e.message)}return}
+ if(inFrame){toast('In dieser Vorschau kann der Browser keine Dateien speichern. Bitte die lokal geöffnete App nutzen oder unter „Daten“ kopieren.');return}
+ const n=safeName(),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([payload()],{type:'application/json'}));a.download=n;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+ fname=n;dirty=false;persist();fbar();toast('Heruntergeladen als '+n+'. Der Browser legt die Datei im Download-Ordner ab.')}
+async function saveFile(){if(fh){try{await writeHandle(fh)}catch(e){fh=null;saveAs()}}else saveAs()}
+async function openFile(){
+ if(dirty&&!confirmArm('fOpen','Änderungen verwerfen und öffnen?'))return;
+ if(window.showOpenFilePicker&&!inFrame){try{const [h]=await showOpenFilePicker({types:[{description:'Mandantendatei',accept:{'application/json':['.json']}}]});const f=await h.getFile();loadData(JSON.parse(await f.text()),h.name,h);toast('Geöffnet: '+h.name)}catch(e){if(e.name!=='AbortError')toast('Die Datei ist keine gültige Mandantendatei dieser App.')}return}
+ $('fInput').value='';$('fInput').click()}
+async function readFile(f){try{loadData(JSON.parse(await f.text()),f.name,null);toast('Geöffnet: '+f.name)}catch(e){toast('Die Datei ist keine gültige Mandantendatei dieser App.')}}
+const arm={};function confirmArm(id,txt){const b=$(id);if(arm[id])return clearTimeout(arm[id].t),b.textContent=arm[id].o,delete arm[id],true;arm[id]={o:b.textContent,t:setTimeout(()=>{b.textContent=arm[id].o;delete arm[id]},4000)};b.textContent=txt;return false}
+$('fSave').onclick=saveFile;$('fSaveAs').onclick=saveAs;$('fOpen').onclick=openFile;
+$('fInput').onchange=e=>{const f=e.target.files[0];if(f)readFile(f)};
+$('fNew').onclick=()=>{if(dirty&&!confirmArm('fNew','Änderungen verwerfen?'))return;D=emptyData();sel=0;fh=null;fname='';dirty=false;persist();renderAll();location.hash='versicherungen';setTimeout(()=>$('mandant').focus(),50)};
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();e.shiftKey?saveAs():saveFile()}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='o'){e.preventDefault();openFile()}});
+document.addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();document.body.classList.add('drop')}});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.body.classList.remove('drop')});
+document.addEventListener('drop',e=>{document.body.classList.remove('drop');const f=e.dataTransfer.files[0];if(f){e.preventDefault();readFile(f)}});
+window.addEventListener('beforeunload',e=>{if(dirty&&!inFrame){e.preventDefault();e.returnValue=''}});
+renderAll();route();fbar();
 }
 </script>
 </body>
