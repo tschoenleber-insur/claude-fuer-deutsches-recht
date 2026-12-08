@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SLA-Deckungsabgleich</title>
+<meta name="claude:search" content="Werkzeug zum Abgleich vertraglicher Haftungsanforderungen aus Kundenverträgen und SLAs mit bestehenden Versicherungen (IT-Haftpflicht, Cyber, Vertrauensschaden). Man erfasst Verträge und Policen, sieht eine farbige Deckungsmatrix mit Lücken, Kumul- und Serienschadenbetrachtung und erzeugt einen kopierbaren Prüfbericht. Ähnlich einem Deckungsspiegel oder einer Gap-Analyse für Versicherungsmakler.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a broker's coverage review, sober and exact
+   IDEA the Deckungsspiegel a broker lays beside a contract: requirement rows against policy columns
+   PICTURE the coverage matrix (requirements x customer contracts) coloured by status, plus exposure bars against the insured sum
+   COLOUR deep green head band, white ground, lime-white tint, coral for gaps, amber for restricted cover
+   TYPE Inter Tight 700 + Inter
+   LAYOUT laptop: green band with finding and figures, matrix full width, then findings beside kumul; phone: stacked, matrix scrolls */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1a17);--ink:light-dark(#10201c,#e8f0ec);--mut:light-dark(#4d615a,#9fb5ad);--pan:light-dark(#f2f7ef,#12251f);--line:light-dark(#d9e3dc,#25392f);--head:light-dark(#00463c,#00332c);--lime:#e6f5c8;--ok:#3fae7a;--teil:#efc04f;--luecke:#ff6f59;--pruefen:#9fb0a8;--acc:light-dark(#00463c,#bfe39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.1;margin:0}
+h1{font-size:clamp(32px,4.4vw,48px);text-wrap:balance}
+h2{font-size:24px;margin-bottom:14px}
+h3{font-size:18px;margin-bottom:8px}
+.band{padding:clamp(24px,3.5vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.head{background:var(--head);color:#fff}
+.head .sub{color:var(--lime);margin:10px 0 0;max-width:70ch}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:20px 40px;align-items:end}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:1px;background:rgba(255,255,255,.18);margin-top:26px;border-top:1px solid rgba(255,255,255,.25)}
+.kpi{background:var(--head);padding:14px 16px 4px 0}
+.kpi b{display:block;font:700 clamp(24px,3vw,34px)/1.1 "Inter Tight",sans-serif;white-space:nowrap}
+.kpi span{color:var(--lime);font-size:14px}
+.kpi.bad b{color:#ffb3a6}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-top:24px}
+nav a{color:#fff;text-decoration:none;padding:10px 16px;border-radius:999px;border:1px solid rgba(255,255,255,.35);font-weight:500;min-height:44px;display:inline-flex;align-items:center}
+nav a[aria-current]{background:var(--lime);color:#00463c;border-color:var(--lime)}
+nav a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--luecke);outline-offset:2px}
+.view{display:none}.view.on{display:block}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+.mx th,.mx td{border-bottom:1px solid var(--line);padding:4px;text-align:left;font-size:14px}
+.mx thead th{vertical-align:bottom;font-weight:600;padding:8px 4px}
+.mx thead th button{all:unset;cursor:pointer;display:block;padding:6px 8px;border-radius:8px;max-width:150px;line-height:1.25}
+.mx thead th button.sel{background:var(--pan);outline:2px solid var(--acc)}
+.mx tbody th{font-weight:500;white-space:nowrap;padding-right:14px;color:var(--mut)}
+.cell{display:block;width:100%;min-width:104px;border:0;border-radius:6px;padding:7px 8px;font:500 13px Inter,sans-serif;color:#0b1a17;text-align:left;cursor:pointer}
+.cell.na{background:transparent;color:var(--mut);cursor:default}
+.ok{background:var(--ok)}.teil{background:var(--teil)}.luecke{background:var(--luecke)}.pruefen{background:var(--pruefen)}
+.mx td.selc{background:var(--pan)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--mut);margin:12px 0 0}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:-2px;margin-right:6px}
+.two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.pan{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:20px}
+.fl{list-style:none;margin:0;padding:0}
+.fl li{padding:12px 0 12px 16px;border-bottom:1px solid var(--line);position:relative}
+.fl li::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:5px;border-radius:3px;background:var(--c)}
+.fl b{display:block}
+.fl p{margin:4px 0 0;font-size:15px}
+.fl .rec{color:var(--mut)}
+.chip{display:inline-block;font-size:13px;font-weight:600;padding:2px 9px;border-radius:999px;color:#0b1a17;white-space:nowrap}
+.bars{display:grid;gap:12px;margin-top:6px}
+.bar .lab{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.bar .lab span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.track{position:relative;height:18px;background:var(--bg);border:1px solid var(--line);border-radius:4px;margin-top:4px}
+.fill{position:absolute;left:0;top:0;bottom:0;border-radius:3px}
+.fill.inf{background:repeating-linear-gradient(135deg,var(--luecke) 0 8px,color-mix(in srgb,var(--luecke) 55%,transparent) 8px 14px)}
+.vsl{position:absolute;top:-5px;bottom:-5px;width:2px;background:var(--ink)}
+.note{font-size:14px;color:var(--mut)}
+.kum p{margin:0 0 12px}
+.kum .big{font:700 22px/1.2 "Inter Tight",sans-serif;white-space:nowrap}
+.side{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:28px;align-items:start}
+.vlist{display:grid;gap:8px}
+.vlist button{all:unset;cursor:pointer;display:flex;justify-content:space-between;gap:10px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:10px;min-height:44px}
+.vlist button.sel{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc);background:var(--pan)}
+.vlist button span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+form{display:grid;gap:14px;max-width:720px}
+.fh{font:700 17px "Inter Tight",sans-serif;margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}
+label.f{display:grid;gap:4px;font-size:14px;color:var(--mut)}
+label.c{display:flex;gap:10px;align-items:center;font-size:15px;min-height:36px;cursor:pointer}
+label.c input{width:20px;height:20px;accent-color:#00463c;flex:none}
+input[type=text],input[type=number],input[type=date],select,textarea{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-height:44px;width:100%}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:14px 22px}
+.pols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:20px;align-items:start}
+.pols form{gap:12px}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+button.b{font:600 15px Inter,sans-serif;padding:10px 16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.b.p{background:#00463c;color:#fff;border-color:#00463c}
+button.b.warn{border-color:var(--luecke);color:light-dark(#b3321f,#ff9c8c)}
+button.b:hover{filter:brightness(1.05)}
+.rep{font:11pt/1.5 "Times New Roman",Times,serif;background:#fff;color:#111;border:1px solid var(--line);border-radius:6px;padding:clamp(18px,4vw,48px);max-width:860px;white-space:pre-wrap;overflow-wrap:anywhere}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;display:none;gap:12px;align-items:center;z-index:5;max-width:calc(100% - 32px)}
+.toast.on{display:flex}
+.toast button{all:unset;cursor:pointer;font-weight:700;text-decoration:underline}
+textarea{min-height:280px;font:13px/1.45 ui-monospace,Menlo,monospace}
+.sample{font-size:13px;color:var(--lime);margin-top:8px}
+@media(max-width:860px){.two,.side{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.mx tbody th{white-space:normal;min-width:120px}.kpi{padding-right:8px}}
+@media(prefers-reduced-motion:no-preference){.fill{transition:width .4s ease}}
+</style>
+</head>
+<body>
+<header class="head band">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1 id="finding">SLA-Deckungsabgleich</h1>
+        <p class="sub" id="lead">Vertragliche Haftung aus Kundenverträgen gegen IT-Haftpflicht, Cyber- und Vertrauensschadenversicherung.</p>
+      </div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <nav id="nav">
+      <a href="#uebersicht">Übersicht</a><a href="#vertraege">Verträge</a><a href="#versicherungen">Versicherungen</a><a href="#bericht">Prüfbericht</a><a href="#daten">Daten</a>
+    </nav>
+    <p class="sample" id="sampleNote">Beispieldaten eines fiktiven Mandanten. Unter „Daten“ leeren oder eigene Daten übernehmen.</p>
+  </div>
+</header>
+
+<main>
+  <section class="view band" id="v-uebersicht">
+    <div class="wrap">
+      <h2>Deckungsmatrix: Anforderungen je Kundenvertrag</h2>
+      <div class="scroll"><table class="mx" id="mx"></table></div>
+      <div class="legend"><span><i class="ok"></i>gedeckt</span><span><i class="teil"></i>eingeschränkt gedeckt</span><span><i class="luecke"></i>Lücke</span><span><i class="pruefen"></i>prüfen</span><span>– nicht vereinbart</span></div>
+      <div class="two" style="margin-top:32px">
+        <div>
+          <h2 id="detH">Befund</h2>
+          <ul class="fl" id="det"></ul>
+        </div>
+        <div class="pan kum">
+          <h2>Haftung je Schadenfall gegen Deckungssumme</h2>
+          <div class="bars" id="bars"></div>
+          <p class="note" style="margin-top:10px">Senkrechte Linie: Deckungssumme der IT-Haftpflicht je Versicherungsfall. Schraffiert: Haftung unbegrenzt.</p>
+          <h3 style="margin-top:22px">Kumul und Serienschaden</h3>
+          <div id="kum"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="view band" id="v-vertraege">
+    <div class="wrap side">
+      <div>
+        <h2>Kundenverträge</h2>
+        <div class="vlist" id="vlist"></div>
+        <div class="btns"><button class="b p" id="addV" type="button">Vertrag hinzufügen</button><button class="b" id="dupV" type="button">Duplizieren</button><button class="b warn" id="delV" type="button">Löschen</button></div>
+      </div>
+      <div>
+        <form id="vform" autocomplete="off"></form>
+      </div>
+    </div>
+  </section>
+
+  <section class="view band" id="v-versicherungen">
+    <div class="wrap">
+      <h2>Bestehende Versicherungen</h2>
+      <label class="f" style="max-width:520px;margin-bottom:22px">Mandant (Versicherungsnehmer)<input type="text" id="mandant" data-p="mandant"></label>
+      <div class="pols" id="pols"></div>
+    </div>
+  </section>
+
+  <section class="view band" id="v-bericht">
+    <div class="wrap">
+      <h2>Prüfbericht</h2>
+      <div class="btns"><button class="b p" id="copyRep" type="button">Bericht kopieren</button></div>
+      <p class="note">Für die Endfassung in Word: Times New Roman 11 pt, dezimale Gliederung beibehalten.</p>
+      <div class="rep" id="rep"></div>
+    </div>
+  </section>
+
+  <section class="view band" id="v-daten">
+    <div class="wrap">
+      <h2>Daten sichern und übernehmen</h2>
+      <p class="note" style="max-width:70ch">Die Eingaben bleiben nur in diesem Browser gespeichert. Zum Sichern den Text kopieren und ablegen; zum Laden einfügen und übernehmen.</p>
+      <textarea id="json" spellcheck="false" aria-label="Daten als JSON"></textarea>
+      <div class="btns"><button class="b p" id="copyJ" type="button">Kopieren</button><button class="b" id="impJ" type="button">Übernehmen</button><button class="b" id="sample" type="button">Beispieldaten laden</button><button class="b warn" id="clear" type="button">Alle Daten leeren</button></div>
+      <p class="note" id="jmsg" role="status"></p>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast" role="status"><span id="tmsg"></span><button id="tundo" type="button">Rückgängig</button></div>
+
+<script>
+{
+const KEY='slaDeckung.v1';
+const GEO=[['welt','weltweit inkl. USA/Kanada'],['welt-ohne-us','weltweit ohne USA/Kanada'],['eu','Europa']];
+const NW=[['','kein Nachweis verlangt'],['vsh','IT-Haftpflicht'],['cyb','Cyber'],['vsv','Vertrauensschaden']];
+const POLF={
+ vsh:{n:'IT-Haftpflicht / Vermögensschadenhaftpflicht',f:[['on','b','Versicherungsvertrag besteht'],['vr','t','Versicherer'],['vs','e','Deckungssumme Vermögensschäden je Versicherungsfall'],['ps','e','Deckungssumme Personen- und Sachschäden'],['max','n','Maximierung je Versicherungsjahr (Faktor)'],['sb','e','Selbstbehalt je Versicherungsfall'],['geo','s','Geltungsbereich',GEO],['ablauf','d','Ablauf der Police'],['#','Bausteine'],['pen','b','Vertragsstrafen mitversichert'],['penSub','e','Sublimit Vertragsstrafen'],['verz','b','Verzögerungs- und Verfügbarkeitsschäden'],['frei','b','Vertragliche Haftungserweiterungen und Freistellungen'],['ip','b','Verletzung von Schutzrechten Dritter'],['daten','b','Datenverlust und Wiederherstellung bei Kunden'],['sub','b','Haftung für Subunternehmer'],['nach','n','Nachhaftung in Jahren']]},
+ cyb:{n:'Cyberversicherung',f:[['on','b','Versicherungsvertrag besteht'],['vr','t','Versicherer'],['vs','e','Versicherungssumme je Versicherungsfall'],['max','n','Maximierung je Versicherungsjahr (Faktor)'],['sb','e','Selbstbehalt'],['geo','s','Geltungsbereich',GEO],['ablauf','d','Ablauf der Police'],['#','Bausteine'],['haft','b','Haftpflicht (Datenschutz und Netzwerksicherheit)'],['kosten','b','Forensik und Benachrichtigungskosten'],['pci','b','Vertragsstrafen Zahlungskartenindustrie (PCI)'],['pciSub','e','Sublimit PCI']]},
+ vsv:{n:'Vertrauensschadenversicherung',f:[['on','b','Versicherungsvertrag besteht'],['vr','t','Versicherer'],['vs','e','Versicherungssumme je Versicherungsfall'],['max','n','Maximierung je Versicherungsjahr (Faktor)'],['sb','e','Selbstbehalt'],['ablauf','d','Ablauf der Police'],['#','Bausteine'],['dritt','b','Drittschäden (Schäden bei Kunden)'],['drittSub','e','Sublimit Drittschäden'],['soc','b','Social Engineering / Fake President'],['ext','b','Schäden durch externe Täter']]}
+};
+const VTF=[['#','Stammdaten'],['kunde','t','Kunde'],['art','t','Leistung / Vertragsart'],['ende','d','Vertragsende'],['#','Haftungsbeträge'],['unb','b','Haftung der Höhe nach unbegrenzt'],['hS','e','Haftungshöchstbetrag je Schadenfall'],['hJ','e','Haftungshöchstbetrag je Vertragsjahr (0 = keine Jahresgrenze)'],['ps','e','Haftung Personen- und Sachschäden (0 = nicht geregelt)'],['pen','e','Vertragsstrafen oder Pönalen p. a. (0 = keine)'],['#','Haftungsklauseln'],['credits','b','Service Credits bei SLA-Verfehlung'],['verz','b','Haftung für Verzögerung und Verfügbarkeitsunterschreitung'],['ip','b','Freistellung bei Verletzung von Schutzrechten Dritter'],['dsgvo','b','Freistellung bei Datenschutzverstößen'],['garantie','b','Verschuldensunabhängige Garantien oder Haftungserweiterungen'],['us','b','Recht oder Gerichtsstand USA / Kanada'],['daten','b','Haftung für Datenverlust beim Kunden'],['sub','b','Einsatz von Subunternehmern'],['cyber','b','Haftung für Sicherheitsvorfälle und Meldepflichten'],['pci','b','Verarbeitung von Zahlungskartendaten (PCI-Pönalen)'],['vsv','b','Haftung für Vermögensdelikte eigener Mitarbeiter'],['#','Versicherungsnachweis'],['nwS','s','Verlangter Nachweis',NW],['nwB','e','Mindestdeckung laut Vertrag']];
+const ROWS=[['sum','Haftung je Schadenfall'],['jahr','Jahreshöchstgrenze'],['ps','Personen- und Sachschäden'],['pen','Vertragsstrafen'],['credits','Service Credits'],['verz','Verzögerung / Verfügbarkeit'],['ip','Schutzrechte Dritter'],['dsgvo','Datenschutz-Freistellung'],['garantie','Garantien / Erweiterungen'],['us','USA / Kanada'],['daten','Datenverlust'],['sub','Subunternehmer'],['cyber','Sicherheitsvorfälle'],['pci','Zahlungskarten (PCI)'],['vsv','Mitarbeiterdelikte'],['nw','Versicherungsnachweis']];
+const ST={ok:'gedeckt',teil:'eingeschränkt',luecke:'Lücke',pruefen:'prüfen'};
+const RANK={ok:0,pruefen:1,teil:2,luecke:3};
+const blankV=()=>({id:Date.now()+Math.random(),kunde:'Neuer Kunde',art:'',ende:'',unb:false,hS:0,hJ:0,ps:0,pen:0,credits:false,verz:false,ip:false,dsgvo:false,garantie:false,us:false,daten:false,sub:false,cyber:false,pci:false,vsv:false,nwS:'',nwB:0});
+const SAMPLE=()=>({mandant:'Beispiel IT-Services GmbH',sample:true,
+ pol:{vsh:{on:true,vr:'Versicherer A',vs:5e6,ps:10e6,max:2,sb:10000,geo:'welt-ohne-us',ablauf:'2027-12-31',pen:true,penSub:250000,verz:true,frei:false,ip:true,daten:true,sub:true,nach:5},
+  cyb:{on:true,vr:'Versicherer B',vs:3e6,max:1,sb:25000,geo:'welt-ohne-us',ablauf:'2027-03-31',haft:true,kosten:true,pci:false,pciSub:0},
+  vsv:{on:true,vr:'Versicherer C',vs:1e6,max:1,sb:5000,ablauf:'2027-12-31',dritt:true,drittSub:250000,soc:false,ext:true}},
+ vt:[Object.assign(blankV(),{id:1,kunde:'Stadtwerke Nordheim',art:'Managed Hosting, SLA 99,9 %',ende:'2029-12-31',hS:2.5e6,hJ:5e6,ps:5e6,pen:100000,credits:true,verz:true,dsgvo:true,daten:true,sub:true,cyber:true,nwS:'vsh',nwB:2.5e6}),
+  Object.assign(blankV(),{id:2,kunde:'Medizintechnik Weber AG',art:'Wartung und Betrieb ERP',ende:'2028-06-30',hS:7.5e6,hJ:0,ps:0,ip:true,garantie:true,daten:true,vsv:true,nwS:'vsh',nwB:10e6}),
+  Object.assign(blankV(),{id:3,kunde:'Northbridge Logistics Inc.',art:'Cloud-Plattform, SLA 99,95 %',ende:'2028-12-31',hS:3e6,hJ:6e6,credits:true,verz:true,dsgvo:true,us:true,cyber:true,sub:true,nwS:'cyb',nwB:5e6}),
+  Object.assign(blankV(),{id:4,kunde:'Handelsgruppe Sommer KG',art:'Betrieb Kassensysteme',ende:'2027-09-30',unb:true,pen:250000,verz:true,cyber:true,pci:true,vsv:true,dsgvo:true,nwS:'vsv',nwB:1e6})]});
+const emptyData=()=>{const d=SAMPLE();d.mandant='';d.sample=false;d.vt=[];for(const k in d.pol){for(const f of POLF[k].f){const t=f[1];if(f[0]==='#')continue;d.pol[k][f[0]]=t==='b'?false:t==='e'||t==='n'?0:t==='s'?f[3][0][0]:''}d.pol[k].max=1}return d};
+
+let D,sel=0,lastDel=null;
+try{D=JSON.parse(localStorage.getItem(KEY))}catch(e){D=null}
+if(!D||!D.pol||!Array.isArray(D.vt))D=SAMPLE();
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){}};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf=(n,d)=>Number(n).toLocaleString('de-DE',{maximumFractionDigits:d});
+const fm=n=>!isFinite(n)?'unbegrenzt':n>=1e6?nf(n/1e6,2)+' Mio. €':nf(n,0)+' €';
+const today=()=>{const t=new Date();return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')};
+const dfmt=s=>s?s.split('-').reverse().join('.'):'nicht erfasst';
+const geoT=g=>(GEO.find(x=>x[0]===g)||['',''])[1];
+const req=v=>v.unb?Infinity:(+v.hS||0);
+
+function chk(v){
+ const a=D.pol.vsh,c=D.pol.cyb,t=D.pol.vsv,R={};const add=(k,s,d,e)=>{R[k]={s,d,e:e||''}};
+ const vs=a.on?(+a.vs||0):0,hS=req(v);
+ if(!a.on)add('sum','luecke','Es besteht keine IT-Haftpflichtversicherung; die vertragliche Haftung ist vollständig ungedeckt.','Eine IT-Haftpflichtversicherung mit ausreichender Vermögensschadendeckung sollte abgeschlossen werden.');
+ else if(v.unb)add('sum','luecke',`Der Vertrag sieht keine Haftungshöchstgrenze vor. Versichert sind ${fm(vs)} je Versicherungsfall; jeder darüber hinausgehende Schaden verbleibt beim Mandanten.`,'Ein Haftungshöchstbetrag sollte nachverhandelt werden, etwa in Höhe des ein- bis zweifachen Jahresauftragswerts und höchstens bis zur Deckungssumme.');
+ else if(!hS)add('sum','pruefen','Im Vertrag ist kein Haftungshöchstbetrag erfasst.','Die Haftungsklausel sollte ausgewertet und der Betrag nachgetragen werden.');
+ else if(vs>=hS)add('sum','ok',`Die Haftung von ${fm(hS)} je Schadenfall liegt innerhalb der Deckungssumme von ${fm(vs)}.`,a.sb>0?`Der Selbstbehalt von ${fm(a.sb)} je Schadenfall verbleibt beim Mandanten.`:'');
+ else add('sum','luecke',`Die vertragliche Haftung von ${fm(hS)} übersteigt die Deckungssumme von ${fm(vs)} um ${fm(hS-vs)}.`,'Die Deckungssumme sollte erhöht oder ein Exzedentenvertrag platziert werden; alternativ ist der Haftungshöchstbetrag auf die Deckungssumme abzusenken.');
+ if(a.on){const J=vs*(+a.max||1);
+  if(v.unb||!+v.hJ)add('jahr','pruefen',`Der Vertrag enthält keine Jahreshöchstgrenze. Die Versicherung leistet höchstens ${fm(J)} je Versicherungsjahr für alle Schäden aller Kunden zusammen.`,'Ein Jahreshöchstbetrag sollte vereinbart und auf die Maximierung der Police abgestimmt werden.');
+  else if(J>=v.hJ)add('jahr','ok',`Die Jahreshaftung von ${fm(+v.hJ)} ist durch die Jahreshöchstleistung von ${fm(J)} gedeckt, solange andere Kunden die Maximierung nicht im selben Jahr beanspruchen.`);
+  else add('jahr','teil',`Die Jahreshaftung von ${fm(+v.hJ)} übersteigt die Jahreshöchstleistung von ${fm(J)}.`,'Die Maximierung sollte erhöht werden, etwa auf das Zwei- oder Dreifache, oder der Jahreshöchstbetrag im Vertrag ist abzusenken.');}
+ if(+v.ps>0){const p=a.on?(+a.ps||0):0;p>=v.ps?add('ps','ok',`Die Haftung für Personen- und Sachschäden von ${fm(+v.ps)} ist durch ${fm(p)} gedeckt.`):add('ps','luecke',`Die Haftung für Personen- und Sachschäden von ${fm(+v.ps)} übersteigt die Deckung von ${fm(p)}.`,'Die Deckungssumme für Personen- und Sachschäden sollte angehoben werden.')}
+ if(+v.pen>0){if(!a.on||!a.pen)add('pen','luecke',`Vertragsstrafen bis ${fm(+v.pen)} p. a. sind nicht versichert; nach marktüblichen Bedingungen sind Ansprüche aus Vertragsstrafen ausgeschlossen.`,'Ein Baustein für Vertragsstrafen mit ausreichendem Sublimit sollte vereinbart werden; vertraglich sollte die Vertragsstrafe gedeckelt und auf Schadensersatz angerechnet werden.');
+  else if(+a.penSub>=v.pen)add('pen','ok',`Vertragsstrafen sind bis ${fm(+a.penSub)} mitversichert. Üblich ist Deckung nur, soweit auch ein gesetzlicher Schadensersatzanspruch in gleicher Höhe bestanden hätte.`,'Die Formulierung des Bausteins sollte gegen die Pönalenklausel gelesen werden.');
+  else add('pen','teil',`Vertragsstrafen bis ${fm(+v.pen)} stehen einem Sublimit von ${fm(+a.penSub||0)} gegenüber.`,'Das Sublimit sollte erhöht oder die Vertragsstrafe auf das Sublimit begrenzt werden.')}
+ if(v.credits)add('credits','luecke','Service Credits sind Minderungen der Vergütung und damit Erfüllungssurrogate; sie sind nicht versicherbar und verbleiben stets beim Mandanten.','Service Credits sollten als abschließende Rechtsfolge bei SLA-Verfehlung vereinbart, auf einen Prozentsatz der Monatsvergütung gedeckelt und auf Schadensersatz angerechnet werden.');
+ if(v.verz)a.on&&a.verz?add('verz','ok','Verzögerungs- und Verfügbarkeitsschäden sind mitversichert.'):add('verz','luecke','Schäden aus Verzögerung oder Unterschreitung der Verfügbarkeit sind nicht ausdrücklich mitversichert.','Die Mitversicherung von Verzögerungs- und Verfügbarkeitsschäden sollte beim Versicherer beantragt werden.');
+ if(v.ip){if(!a.on||!a.ip)add('ip','luecke','Ansprüche wegen Verletzung von Schutzrechten Dritter sind nicht versichert.','Der Baustein für Schutzrechtsverletzungen sollte eingeschlossen werden.');
+  else if(a.frei)add('ip','ok','Schutzrechtsverletzungen und vertragliche Freistellungen sind mitversichert.');
+  else add('ip','teil','Versichert ist nur die gesetzliche Haftpflicht. Eine darüber hinausgehende vertragliche Freistellung, etwa verschuldensunabhängig oder einschließlich aller Abwehrkosten des Kunden, ist nicht gedeckt.','Die Freistellung sollte auf Verschulden und auf den Umfang der gesetzlichen Haftung beschränkt werden.')}
+ if(v.dsgvo){if(!(c.on&&c.haft))add('dsgvo','luecke','Ohne Haftpflichtbaustein der Cyberversicherung sind Ansprüche aus Datenschutzverstößen nicht gesondert gedeckt.','Die Cyberversicherung sollte um den Haftpflichtbaustein ergänzt werden.');
+  else add('dsgvo','teil',`Schadensersatzansprüche aus Datenschutzverstößen sind über die Cyberversicherung bis ${fm(+c.vs)} erfasst, soweit eine gesetzliche Haftung besteht. Gegen den Kunden verhängte Bußgelder sind regelmäßig nicht erstattungsfähig.`,'Die Freistellung sollte auf schuldhafte Verstöße gegen die Auftragsverarbeitungspflichten beschränkt und Bußgelder des Kunden ausdrücklich ausgenommen werden.')}
+ if(v.garantie)a.on&&a.frei?add('garantie','teil','Vertragliche Haftungserweiterungen sind nach der Police eingeschlossen; Umfang und Sublimits sind gegen die Garantieklausel zu prüfen.','Der Einschluss sollte schriftlich gegen die konkrete Garantie bestätigt werden.'):add('garantie','luecke','Garantien und Haftungserweiterungen, die über die gesetzliche Haftpflicht hinausgehen, sind nach marktüblichen Bedingungen (vgl. AHB Ziff. 7.3) ausgeschlossen.','Verschuldensunabhängige Garantien sollten gestrichen oder durch Beschaffenheitsvereinbarungen ersetzt werden.');
+ if(v.us){const okG=a.on&&a.geo==='welt'&&(!v.cyber||!c.on||c.geo==='welt');okG?add('us','ok','Der Geltungsbereich umfasst USA und Kanada.'):add('us','luecke','Der Geltungsbereich schließt Ansprüche nach US- oder kanadischem Recht beziehungsweise vor dortigen Gerichten aus.','Der Geltungsbereich sollte erweitert werden; alternativ sind deutsches Recht und ein deutscher Gerichtsstand zu vereinbaren.')}
+ if(v.daten)a.on&&a.daten?add('daten','ok','Datenverlust und Wiederherstellungskosten bei Kunden sind mitversichert.'):add('daten','luecke','Datenverlust beim Kunden ist nicht ausdrücklich mitversichert.','Der Baustein Datenverlust und Datenwiederherstellung sollte eingeschlossen werden.');
+ if(v.sub)a.on&&a.sub?add('sub','ok','Die Haftung für eingesetzte Subunternehmer ist mitversichert.'):add('sub','pruefen','Ob die Haftung für Subunternehmer mitversichert ist, ist nicht bestätigt.','Mitversicherung klären und Regress gegen Subunternehmer vertraglich sichern.');
+ if(v.cyber){if(!(c.on&&c.haft))add('cyber','luecke','Für die Haftung aus Sicherheitsvorfällen besteht keine Cyber-Haftpflichtdeckung.','Eine Cyberversicherung mit Haftpflichtbaustein sollte abgeschlossen werden.');
+  else if(+c.vs>=hS&&c.kosten)add('cyber','ok',`Die Cyberversicherung deckt bis ${fm(+c.vs)} einschließlich Forensik und Benachrichtigung.`);
+  else add('cyber','teil',`Die Cyberversicherung deckt bis ${fm(+c.vs)}${+c.vs<hS?`, die vertragliche Haftung beträgt ${fm(hS)}`:''}${c.kosten?'':'; Forensik- und Benachrichtigungskosten sind nicht eingeschlossen'}.`,'Die Versicherungssumme sollte an die Haftung angepasst und der Kostenbaustein eingeschlossen werden.')}
+ if(v.pci)c.on&&c.pci?add('pci','ok',`PCI-Vertragsstrafen sind bis ${fm(+c.pciSub||0)} mitversichert.`):add('pci','luecke','Vertragsstrafen und Gebühren der Zahlungskartenindustrie sind nicht versichert.','Der PCI-Baustein der Cyberversicherung sollte eingeschlossen werden.');
+ if(v.vsv){if(!(t.on&&t.dritt))add('vsv','luecke','Die Haftpflichtversicherung erfasst vorsätzliche Vermögensdelikte von Mitarbeitern häufig nicht oder nur eingeschränkt; eine Drittschadendeckung der Vertrauensschadenversicherung fehlt.','Die Vertrauensschadenversicherung sollte um Drittschäden bei Kunden erweitert werden.');
+  else{const s=+t.drittSub||+t.vs||0;s>=Math.min(hS,1e15)?add('vsv','ok',`Drittschäden durch Vertrauenspersonen sind bis ${fm(s)} gedeckt.`):add('vsv','teil',`Drittschäden durch Vertrauenspersonen sind bis ${fm(s)} gedeckt, die vertragliche Haftung beträgt ${fm(hS)}.`,'Das Sublimit für Drittschäden sollte angehoben werden.')}}
+ if(v.nwS){const p=D.pol[v.nwS],nm=NW.find(x=>x[0]===v.nwS)[1];
+  if(!p.on)add('nw','luecke',`Verlangt ist ein Nachweis über eine ${nm}-Versicherung, die nicht besteht.`,'Die Versicherung sollte vor Vertragsbeginn abgeschlossen werden.');
+  else if((+p.vs||0)<(+v.nwB||0))add('nw','luecke',`Verlangt sind ${fm(+v.nwB)} (${nm}), versichert sind ${fm(+p.vs)}.`,'Die Versicherungssumme sollte angehoben oder die Nachweisklausel angepasst werden; ein falscher Nachweis kann eine Pflichtverletzung darstellen.');
+  else add('nw','ok',`Die verlangte Mindestdeckung von ${fm(+v.nwB)} ist erfüllt.`,v.ende&&p.ablauf&&p.ablauf<v.ende?`Die Police läuft am ${dfmt(p.ablauf)} vor Vertragsende ab; die Verlängerung sollte dem Kunden rechtzeitig nachgewiesen werden.`:'')}
+ return R;
+}
+const worst=R=>Object.values(R).reduce((w,x)=>RANK[x.s]>RANK[w]?x.s:w,'ok');
+
+function kum(){
+ const a=D.pol.vsh,vs=a.on?+a.vs||0:0,J=vs*(+a.max||1),V=D.vt;
+ const sumS=V.reduce((s,v)=>s+req(v),0);
+ const sumJ=V.reduce((s,v)=>s+(v.unb?Infinity:(+v.hJ||Infinity)),0);
+ return {vs,J,sumS,sumJ,n:V.length};
+}
+function expiring(){const t=today(),lim=new Date();lim.setDate(lim.getDate()+120);const L=lim.getFullYear()+'-'+String(lim.getMonth()+1).padStart(2,'0')+'-'+String(lim.getDate()).padStart(2,'0');return Object.keys(POLF).filter(k=>D.pol[k].on&&D.pol[k].ablauf&&D.pol[k].ablauf<=L).map(k=>({k,n:POLF[k].n,d:D.pol[k].ablauf,past:D.pol[k].ablauf<t}))}
+
+function renderHead(){
+ const V=D.vt,res=V.map(chk),bad=res.filter(r=>worst(r)==='luecke').length,K=kum();
+ const gaps=res.reduce((s,r)=>s+Object.values(r).filter(x=>x.s==='luecke').length,0);
+ $('finding').textContent=!V.length?'SLA-Deckungsabgleich':bad?`${bad} von ${V.length} Kundenverträgen mit Deckungslücken`:`Alle ${V.length} Kundenverträge im Rahmen der Deckung`;
+ $('lead').textContent=(D.mandant?D.mandant+': ':'')+'vertragliche Haftung aus Kundenverträgen gegen IT-Haftpflicht, Cyber- und Vertrauensschadenversicherung.';
+ const maxU=V.reduce((m,v)=>Math.max(m,req(v)-K.vs),0);
+ const k=[[V.length,'Kundenverträge',0],[gaps,'Lücken insgesamt',gaps>0],[maxU>0?fm(maxU):'keine','größte Unterdeckung je Schadenfall',maxU>0],[fm(K.vs),'Deckungssumme IT-Haftpflicht',0],[fm(K.sumS),'Haftung aller Verträge bei Serienschaden',K.sumS>K.vs]];
+ $('kpis').innerHTML=k.map(x=>`<div class="kpi${x[2]?' bad':''}"><b>${esc(x[0])}</b><span>${x[1]}</span></div>`).join('');
+ $('sampleNote').style.display=D.sample?'':'none';
+}
+function renderMatrix(){
+ const V=D.vt;if(sel>=V.length)sel=Math.max(0,V.length-1);
+ if(!V.length){$('mx').innerHTML='<tr><td>Noch keine Kundenverträge erfasst. Unter „Verträge“ einen Vertrag hinzufügen.</td></tr>';$('det').innerHTML='';$('detH').textContent='Befund';$('bars').innerHTML='';$('kum').innerHTML='';return}
+ const res=V.map(chk);
+ let h='<thead><tr><th>Anforderung</th>'+V.map((v,i)=>`<th><button type="button" data-sel="${i}" class="${i===sel?'sel':''}">${esc(v.kunde)}<br><span class="chip ${worst(res[i])}">${ST[worst(res[i])]}</span></button></th>`).join('')+'</tr></thead><tbody>';
+ h+=ROWS.map(([k,l])=>`<tr><th>${l}</th>`+res.map((r,i)=>`<td class="${i===sel?'selc':''}">${r[k]?`<button type="button" class="cell ${r[k].s}" data-sel="${i}" data-k="${k}" title="${esc(r[k].d)}">${ST[r[k].s]}</button>`:'<span class="cell na">–</span>'}</td>`).join('')+'</tr>').join('');
+ $('mx').innerHTML=h+'</tbody>';
+ const v=V[sel],r=res[sel],ord=Object.entries(r).sort((x,y)=>RANK[y[1].s]-RANK[x[1].s]);
+ $('detH').textContent='Befund: '+v.kunde;
+ $('det').innerHTML=ord.map(([k,x])=>`<li id="f-${k}" style="--c:var(--${x.s})"><b>${ROWS.find(z=>z[0]===k)[1]} <span class="chip ${x.s}">${ST[x.s]}</span></b><p>${esc(x.d)}</p>${x.e?`<p class="rec">Empfehlung: ${esc(x.e)}</p>`:''}</li>`).join('');
+ const K=kum(),fin=V.map(req).filter(isFinite),scale=Math.max(K.vs,...fin,1)*1.12;
+ $('bars').innerHTML=V.map(v=>{const q=req(v),w=isFinite(q)?q/scale*100:100;return `<div class="bar"><div class="lab"><span>${esc(v.kunde)}</span><span>${fm(q)}</span></div><div class="track"><div class="fill ${isFinite(q)?'':'inf'}" style="width:${w}%;background:${isFinite(q)?(q>K.vs?'var(--luecke)':'var(--ok)'):''}"></div><div class="vsl" style="left:${K.vs/scale*100}%"></div></div></div>`}).join('');
+ const ex=expiring();
+ $('kum').innerHTML=`<p>Fällt eine zentrale Komponente aus und trifft alle ${K.n} Kunden, gilt dies nach üblichen Serienschadenklauseln als ein Versicherungsfall.</p>
+ <p><span class="big">${fm(K.sumS)}</span> vertragliche Haftung zusammen<br><span class="big">${fm(K.vs)}</span> einmal verfügbar</p>
+ <p>Die Jahreshaftung aller Verträge beträgt zusammen ${fm(K.sumJ)}; die Jahreshöchstleistung der IT-Haftpflicht liegt bei ${fm(K.J)}.</p>`+
+ (ex.length?`<p><span class="chip luecke">Ablauf</span> ${ex.map(e=>`${esc(e.n)} ${e.past?'ist am':'läuft am'} ${dfmt(e.d)} ${e.past?'abgelaufen':'ab'}`).join('; ')}.</p>`:'');
+}
+function fieldHTML(f,obj,base){
+ const [k,t,l,o]=f;if(k==='#')return `<div class="fh">${l}</div>`;
+ const p=`${base}.${k}`,v=obj[k],id='i-'+p.replace(/\./g,'-');
+ if(t==='b')return `<label class="c"><input type="checkbox" id="${id}" data-p="${p}" ${v?'checked':''}>${l}</label>`;
+ if(t==='s')return `<label class="f">${l}<select id="${id}" data-p="${p}">${o.map(x=>`<option value="${x[0]}" ${x[0]===v?'selected':''}>${x[1]}</option>`).join('')}</select></label>`;
+ const typ=t==='e'||t==='n'?'number':t==='d'?'date':'text';
+ return `<label class="f">${l}<input type="${typ}" id="${id}" data-p="${p}" ${typ==='number'?`min="0" step="${t==='e'?1000:0.5}" inputmode="decimal"`:''} value="${esc(v??'')}"></label>`;
+}
+function renderVList(){
+ $('vlist').innerHTML=D.vt.length?D.vt.map((v,i)=>{const w=worst(chk(v));return `<button type="button" data-vs="${i}" class="${i===sel?'sel':''}"><span>${esc(v.kunde||'ohne Namen')}</span><span class="chip ${w}">${ST[w]}</span></button>`}).join(''):'<p class="note">Noch keine Verträge erfasst.</p>';
+}
+function renderVForm(){
+ const v=D.vt[sel];if(!v){$('vform').innerHTML='';return}
+ $('vform').innerHTML=VTF.map(f=>fieldHTML(f,v,'vt.'+sel)).join('');
+}
+function renderPols(){
+ $('mandant').value=D.mandant||'';
+ $('pols').innerHTML=Object.keys(POLF).map(k=>`<form class="pan" autocomplete="off"><h3>${POLF[k].n}</h3>${POLF[k].f.map(f=>fieldHTML(f,D.pol[k],'pol.'+k)).join('')}</form>`).join('');
+}
+function report(){
+ const V=D.vt,P=D.pol,K=kum(),L=[];const res=V.map(chk);
+ L.push('Prüfbericht: Abgleich vertraglicher Haftungsanforderungen mit dem Versicherungsschutz','',`Versicherungsnehmer: ${D.mandant||'nicht erfasst'}`,`Stand: ${dfmt(today())}`,'');
+ L.push('1 Gegenstand und Umfang','',`Geprüft wurde, ob die Haftung, die der Versicherungsnehmer in ${V.length} Kundenverträgen einschließlich der Service Level Agreements übernommen hat, durch die bestehenden Versicherungsverträge gedeckt ist. Grundlage sind die erfassten Eckdaten der Verträge und Policen. Die vollständigen Bedingungswerke sowie die Vertragstexte wurden im Rahmen dieses Abgleichs nicht im Wortlaut geprüft.`,'');
+ L.push('2 Versicherungsbestand','');
+ Object.keys(POLF).forEach((k,i)=>{const p=P[k];L.push(`2.${i+1} ${POLF[k].n}`,'');
+  L.push(p.on?`Der Versicherungsschutz besteht bei ${p.vr||'einem nicht erfassten Versicherer'} mit einer Summe von ${fm(+p.vs)} je Versicherungsfall, ${+p.max>1?`maximiert auf das ${nf(+p.max,1)}-fache je Versicherungsjahr`:'einfach maximiert je Versicherungsjahr'}, und einem Selbstbehalt von ${fm(+p.sb||0)}.${p.geo?` Der Geltungsbereich lautet: ${geoT(p.geo)}.`:''} Die Police läuft bis zum ${dfmt(p.ablauf)}.`:'Ein Versicherungsvertrag dieser Sparte besteht nicht.','')});
+ L.push('3 Ergebnis je Kundenvertrag','');
+ V.forEach((v,i)=>{const r=res[i],w=worst(r),iss=Object.entries(r).filter(([,x])=>x.s!=='ok');
+  L.push(`3.${i+1} ${v.kunde}${v.art?' ('+v.art+')':''}`,'');
+  L.push(w==='ok'?'Die vertraglich übernommene Haftung ist nach den erfassten Daten vollständig im Rahmen des bestehenden Versicherungsschutzes.':`Die Gesamtbewertung lautet „${ST[w]}“. ${iss.length===1?'Ein Punkt bedarf':`${iss.length} Punkte bedürfen`} der Behandlung.`,'');
+  iss.forEach(([k,x],j)=>L.push(`3.${i+1}.${j+1} ${ROWS.find(z=>z[0]===k)[1]} (${ST[x.s]})`,'',x.d+(x.e?' Empfehlung: '+x.e:''),''))});
+ L.push('4 Kumul- und Serienschadenbetrachtung','',`Die Haftung je Schadenfall aus allen erfassten Kundenverträgen beträgt zusammen ${fm(K.sumS)}. Führt eine gemeinsame Ursache, etwa der Ausfall eines Rechenzentrums, zu Schäden bei mehreren Kunden, werden diese nach marktüblichen Serienschadenklauseln als ein Versicherungsfall behandelt; zur Verfügung steht dann die Deckungssumme von ${fm(K.vs)} nur einmal. ${K.sumS>K.vs?`Im ungünstigsten Fall verbleibt eine Unterdeckung von ${fm(K.sumS-K.vs)}.`:'Die Deckungssumme reicht auch in diesem Szenario aus.'} Die Jahreshaftung aller Verträge beläuft sich auf ${fm(K.sumJ)} bei einer Jahreshöchstleistung von ${fm(K.J)}.`,'');
+ const g={};res.forEach((r,i)=>Object.entries(r).forEach(([k,x])=>{if(x.s!=='ok'&&x.e){(g[k]=g[k]||{e:x.e,v:[]}).v.push(V[i].kunde)}}));
+ L.push('5 Handlungsempfehlungen','');
+ const gk=Object.keys(g);gk.length?gk.forEach((k,i)=>L.push(`5.${i+1} ${ROWS.find(z=>z[0]===k)[1]}`,'',`${g[k].e} Betroffen ${g[k].v.length>1?'sind die Verträge mit':'ist der Vertrag mit'} ${g[k].v.join(', ')}.`,'')):L.push('Handlungsbedarf ergibt sich aus den erfassten Daten nicht.','');
+ L.push('6 Hinweise','','Dieser Abgleich beruht auf den erfassten Eckdaten und ersetzt nicht die Prüfung der vollständigen Versicherungsbedingungen, Klauseln und Nachträge. Aussagen zur Wirksamkeit von Haftungsklauseln, insbesondere nach den §§ 305 ff. BGB, sind vorläufig; für vertragsrelevante Entscheidungen wird eine anwaltliche Prüfung empfohlen. Vorsätzlich herbeigeführte Schäden sind nach § 103 VVG nicht versicherbar.');
+ return L.join('\n');
+}
+function renderRep(){$('rep').textContent=report()}
+function renderJSON(){$('json').value=JSON.stringify(D,null,1)}
+function renderAll(){renderHead();renderMatrix();renderVList();renderVForm();renderPols();renderRep();renderJSON()}
+
+const VIEWS=['uebersicht','vertraege','versicherungen','bericht','daten'];
+function route(){const h=location.hash.slice(1),v=VIEWS.includes(h)?h:'uebersicht';VIEWS.forEach(x=>$('v-'+x).classList.toggle('on',x===v));document.querySelectorAll('nav a').forEach(a=>a.toggleAttribute('aria-current',a.getAttribute('href')==='#'+v));
+ if(v==='bericht')renderRep();if(v==='daten')renderJSON();if(v==='vertraege'){renderVList();renderVForm()}if(v==='versicherungen')renderPols();if(v==='uebersicht')renderMatrix()}
+window.addEventListener('hashchange',route);
+
+function setPath(p,el){const a=p.split('.');let o=D;for(let i=0;i<a.length-1;i++)o=o[a[i]];const k=a[a.length-1];
+ o[k]=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?0:+el.value):el.value;D.sample=false}
+document.addEventListener('input',e=>{const el=e.target,p=el.dataset&&el.dataset.p;if(!p)return;setPath(p,el);save();renderHead();if(p.startsWith('vt.'))renderVList()});
+document.addEventListener('submit',e=>e.preventDefault());
+document.addEventListener('click',e=>{
+ const s=e.target.closest('[data-sel]');if(s){sel=+s.dataset.sel;renderMatrix();const k=s.dataset.k;if(k){const f=$('f-'+k);if(f)f.scrollIntoView({block:'nearest',behavior:'smooth'})}return}
+ const vs=e.target.closest('[data-vs]');if(vs){sel=+vs.dataset.vs;renderVList();renderVForm();return}
+});
+let tT;function toast(m,undo){$('tmsg').textContent=m;$('tundo').style.display=undo?'':'none';$('toast').classList.add('on');clearTimeout(tT);tT=setTimeout(()=>$('toast').classList.remove('on'),6000)}
+$('addV').onclick=()=>{D.vt.push(blankV());sel=D.vt.length-1;D.sample=false;save();renderVList();renderVForm();renderHead();$('i-vt-'+sel+'-kunde').select()};
+$('dupV').onclick=()=>{const v=D.vt[sel];if(!v)return;const c=Object.assign({},v,{id:Date.now(),kunde:v.kunde+' (Kopie)'});D.vt.splice(sel+1,0,c);sel++;save();renderVList();renderVForm();renderHead()};
+$('delV').onclick=()=>{const v=D.vt[sel];if(!v)return;lastDel={v,i:sel};D.vt.splice(sel,1);sel=Math.max(0,sel-1);save();renderVList();renderVForm();renderHead();toast(`„${v.kunde}“ gelöscht.`,true)};
+$('tundo').onclick=()=>{if(!lastDel)return;D.vt.splice(lastDel.i,0,lastDel.v);sel=lastDel.i;lastDel=null;save();renderAll();$('toast').classList.remove('on')};
+async function copy(txt,msg){try{await navigator.clipboard.writeText(txt);toast(msg)}catch(e){toast('Kopieren nicht möglich. Bitte markieren und manuell kopieren.')}}
+$('copyRep').onclick=()=>copy(report(),'Prüfbericht in die Zwischenablage kopiert.');
+$('copyJ').onclick=()=>copy($('json').value,'Daten kopiert.');
+$('impJ').onclick=()=>{try{const d=JSON.parse($('json').value);if(!d||!d.pol||!Array.isArray(d.vt))throw 0;for(const k in POLF)if(!d.pol[k])throw 0;d.vt=d.vt.map(v=>Object.assign(blankV(),v));D=d;sel=0;save();renderAll();$('jmsg').textContent='Daten übernommen.'}catch(e){$('jmsg').textContent='Der Text ist kein gültiger Datensatz dieser App. Es wurde nichts geändert.'}};
+$('sample').onclick=()=>{D=SAMPLE();sel=0;save();renderAll();$('jmsg').textContent='Beispieldaten geladen.'};
+let armed=false;$('clear').onclick=e=>{if(!armed){armed=true;e.target.textContent='Wirklich alles leeren?';setTimeout(()=>{armed=false;e.target.textContent='Alle Daten leeren'},4000);return}armed=false;e.target.textContent='Alle Daten leeren';D=emptyData();sel=0;save();renderAll();$('jmsg').textContent='Alle Daten geleert.'};
+
+renderAll();route();
+}
+</script>
+</body>
+</html>
